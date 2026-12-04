@@ -1,0 +1,40 @@
+{
+  "rubric_version": "demo-v1",
+  "dimensions": [
+    {
+      "id": "reasoning",
+      "weight": 50,
+      "levels": [
+        "No observable explanation",
+        "Mentions an error without locating it",
+        "Locates the failing branch",
+        "Explains the failing branch and a correction",
+        "Explains the branch, correction, and verification"
+      ]
+    },
+    {
+      "id": "testing",
+      "weight": 50,
+      "levels": [
+        "No observable test",
+        "Runs one example without checking it",
+        "Checks a normal case",
+        "Checks a normal and an edge case",
+        "Checks an edge case and explains the observed result"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "id": "evt-1",
+      "dimension_id": "reasoning",
+      "text": "Student identified empty input as the cause of the failing branch and changed the guard.",
+      "source": {"path": "solution.py", "start_line": 3, "end_line": 4}
+    },
+    {
+      "id": "evt-2",
+      "dimension_id": "testing",
+      "text": "Student added an empty list test, ran it, and observed a passing result."
+    }
+  ]
+}
