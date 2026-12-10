@@ -18,6 +18,10 @@ class TransientProviderError(Exception):
     """A timeout, rate limit, or temporary server failure."""
 
 
+class ModelNotFoundError(Exception):
+    """The endpoint cannot serve the requested model."""
+
+
 class TerminalProviderError(Exception):
     """An authentication, configuration, or malformed request failure."""
 
@@ -81,6 +85,8 @@ class LocalChatProvider:
             raise TransientProviderError("local model unavailable") from exc
         if response.status_code in {408, 429} or 500 <= response.status_code < 600:
             raise TransientProviderError("local model temporary failure")
+        if response.status_code == 404 and self._missing_model(response):
+            raise ModelNotFoundError("requested local model not found")
         if response.is_error:
             raise TerminalProviderError("local model request rejected")
         try:
@@ -90,6 +96,18 @@ class LocalChatProvider:
         if not isinstance(content, str):
             raise TransientProviderError("local model response malformed")
         return content
+
+    def _missing_model(self, response: httpx.Response) -> bool:
+        try:
+            payload = response.json()
+        except ValueError:
+            return False
+        error = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(error, dict):
+            if error.get("code") == "model_not_found":
+                return True
+            error = error.get("message")
+        return error == f"model '{self.model}' not found"
 
 
 def _mock_assessment(request: EvaluationRequest) -> ModelAssessment:
@@ -164,6 +182,9 @@ async def evaluate(
                 raw = await asyncio.wait_for(
                     provider.complete(build_messages(request, repair=repair)), timeout=10.0,
                 )
+            except ModelNotFoundError:
+                attempts.append(Attempt(provider=provider_name, model_id=model_id, outcome="model_not_found"))
+                break
             except TerminalProviderError as exc:
                 attempts.append(Attempt(provider=provider_name, model_id=model_id, outcome="terminal_error"))
                 raise EvaluationUnavailable("terminal_provider_error", attempts) from exc

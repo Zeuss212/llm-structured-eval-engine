@@ -91,7 +91,7 @@ A record with insufficient evidence can be rejected. To add observations, submit
 
 Start a local runtime that serves chat completions and load a model there. Set `EVAL_MODE=local`, `EVAL_PRIMARY_MODEL` to its installed model ID, and optionally `EVAL_SECONDARY_MODEL` to another installed model ID. Both routes use `EVAL_ENDPOINT`, which defaults to `http://127.0.0.1:11434/v1/chat/completions`. Loopback HTTP is the supported transport. For a model running on your host, run the Python service directly on that host.
 
-Each provider attempt has a ten-second deadline. A route gets up to three attempts, with transient-error delays of 250 and 500 ms. Both routes share a six-attempt budget. Authentication and request errors stop routing immediately.
+Each provider attempt has a ten-second deadline. A route gets up to three attempts, with transient-error delays of 250 and 500 ms. Both routes share a six-attempt budget. When HTTP 404 explicitly identifies the requested model as missing (`model_not_found` or the message `model '<requested ID>' not found`), the router records that outcome and immediately tries the configured secondary. With no available route, it returns HTTP 503 and the attempt history. Authentication errors, generic endpoint 404s and other rejected requests stop routing immediately.
 
 The test suite exercises the routing and validation contracts with controlled responses. Model quality, teacher calibration, and production throughput require separate evaluation. The API is intended for localhost with synthetic inputs. A shared deployment would also need authenticated reviewer identities, authorization, retention controls and load testing.
 

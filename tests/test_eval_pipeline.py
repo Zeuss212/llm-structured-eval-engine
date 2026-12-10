@@ -206,3 +206,32 @@ def test_schema_repair_does_not_echo_an_untrusted_field_name():
     feedback = provider.messages[1][-1]["content"]
     assert "extra_forbidden" in feedback
     assert "untrusted_extra_field" not in feedback
+
+
+@pytest.mark.parametrize("body", [
+    {"error": {"code": "model_not_found"}},
+    {"error": {"message": "model 'missing' not found"}},
+])
+def test_missing_local_model_switches_routes_without_retry(body):
+    primary = LocalChatProvider("missing", transport=httpx.MockTransport(lambda _: httpx.Response(404, json=body)))
+    secondary = LocalChatProvider("available", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"choices": [{"message": {"content": response()}}]}),
+    ))
+    result = run(evaluate(request_with_events(), primary=primary, secondary=secondary))
+    assert [(a.model_id, a.outcome) for a in result.attempts] == [
+        ("missing", "model_not_found"), ("available", "success"),
+    ]
+
+
+@pytest.mark.parametrize(("status", "body"), [
+    (404, {"detail": "Not Found"}),
+    (401, {"error": {"code": "model_not_found"}}),
+    (400, {"error": {"message": "malformed request"}}),
+])
+def test_endpoint_and_auth_errors_stop_both_routes(status, body):
+    primary = LocalChatProvider("missing", transport=httpx.MockTransport(lambda _: httpx.Response(status, json=body)))
+    secondary = ScriptedProvider(response())
+    with pytest.raises(EvaluationUnavailable) as caught:
+        run(evaluate(request_with_events(), primary=primary, secondary=secondary))
+    assert [(a.model_id, a.outcome) for a in caught.value.attempts] == [("missing", "terminal_error")]
+    assert not secondary.messages
