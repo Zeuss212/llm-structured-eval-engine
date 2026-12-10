@@ -29,6 +29,7 @@ class Provider(Protocol):
 class Attempt(BaseModel):
     model_config = ConfigDict(extra="forbid")
     provider: str
+    model_id: str | None = None
     outcome: str
 
 
@@ -154,6 +155,7 @@ async def evaluate(
     for provider_name, provider in (("primary", primary), ("secondary", secondary)):
         if provider is None:
             continue
+        model_id = provider.model if isinstance(provider, LocalChatProvider) else None
         repair = None
         for provider_attempt in range(3):
             if len(attempts) >= max_attempts:
@@ -163,17 +165,17 @@ async def evaluate(
                     provider.complete(build_messages(request, repair=repair)), timeout=10.0,
                 )
             except TerminalProviderError as exc:
-                attempts.append(Attempt(provider=provider_name, outcome="terminal_error"))
+                attempts.append(Attempt(provider=provider_name, model_id=model_id, outcome="terminal_error"))
                 raise EvaluationUnavailable("terminal_provider_error", attempts) from exc
             except (TransientProviderError, TimeoutError):
-                attempts.append(Attempt(provider=provider_name, outcome="transient_error"))
+                attempts.append(Attempt(provider=provider_name, model_id=model_id, outcome="transient_error"))
                 repair = None
             else:
                 try:
                     assessment = ModelAssessment.model_validate(json.loads(raw))
                     score = validate_assessment(request, assessment)
                 except (ValueError, ValidationError, TypeError) as exc:
-                    attempts.append(Attempt(provider=provider_name, outcome="invalid_output"))
+                    attempts.append(Attempt(provider=provider_name, model_id=model_id, outcome="invalid_output"))
                     if isinstance(exc, ValidationError):
                         problem = exc.errors(include_input=False)[0]
                         # Unknown keys in a provider response can contain arbitrary text.
@@ -186,7 +188,7 @@ async def evaluate(
                     else:
                         repair = "Repair evidence anchors and rubric dimension coverage."
                 else:
-                    attempts.append(Attempt(provider=provider_name, outcome="success"))
+                    attempts.append(Attempt(provider=provider_name, model_id=model_id, outcome="success"))
                     return EvaluationResult(
                         assessment=assessment, total_score=score, attempts=attempts, mode=mode,
                     )

@@ -24,6 +24,8 @@ def test_review_is_atomic_and_survives_restart(tmp_path, monkeypatch):
         response = client.post("/api/v1/evaluate", json=sample())
         assert response.status_code == 201, response.text
         record = response.json()
+        assert record["mode"] == "mock"
+        assert record["attempts"][0]["model_id"] is None
         assert record["status"] == "pending_review"
         assert record["total_score"] is not None
         url = response.headers["location"]
@@ -52,6 +54,7 @@ def test_missing_evidence_has_no_score_and_cannot_be_approved(tmp_path):
         assert record["missing_dimensions"] == [d["id"] for d in request["dimensions"]]
         assert record["total_score"] is None
         assert record["attempts"] == []
+        assert record["mode"] is None
         url = response.headers["location"]
         assert client.post(f"{url}/review", json=decision()).status_code == 409
         assert client.post(f"{url}/review", json=decision("reject")).status_code == 200
@@ -105,3 +108,71 @@ def test_provider_config_error_returns_diagnostic(tmp_path, monkeypatch):
         response = client.post("/api/v1/evaluate", json=sample())
         assert response.status_code == 503
         assert response.json()["detail"]["reason"] == "configuration_error"
+
+
+def synthetic_assessment(fixture):
+    return {"dimensions": [
+        {
+            "dimension_id": event["dimension_id"],
+            "level": 2,
+            "rationale": "Observed event.",
+            "anchors": [{"event_id": event["id"], "quote": event["text"]}],
+        }
+        for event in fixture["events"]
+    ]}
+
+
+def test_local_fallback_model_ids_survive_restart(tmp_path, monkeypatch):
+    import httpx
+
+    db = tmp_path / "audit.db"
+    fixture = sample()
+    attempted_models = []
+    response = synthetic_assessment(fixture)
+
+    async def local_response(self, request):
+        model = json.loads(request.content)["model"]
+        attempted_models.append(model)
+        content = "invalid" if model == "model-a" else json.dumps(response)
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", local_response)
+    monkeypatch.setenv("EVAL_MODE", "local")
+    monkeypatch.setenv("EVAL_PRIMARY_MODEL", "model-a")
+    monkeypatch.setenv("EVAL_SECONDARY_MODEL", "model-b")
+    with TestClient(create_app(db)) as api:
+        created = api.post("/api/v1/evaluate", json=fixture)
+        assert created.status_code == 201
+        url = created.headers["location"]
+        assert api.get(url).json() == created.json()
+    monkeypatch.setenv("EVAL_MODE", "mock")
+    with TestClient(create_app(db)) as api:
+        saved = api.get(url).json()
+    assert saved["mode"] == "local"
+    assert attempted_models == ["model-a"] * 3 + ["model-b"]
+    assert saved["attempts"] == [
+        {"provider": "primary", "model_id": "model-a", "outcome": "invalid_output"}
+    ] * 3 + [{"provider": "secondary", "model_id": "model-b", "outcome": "success"}]
+
+
+def test_records_without_model_metadata_remain_reviewable(tmp_path):
+    from app.store import Store
+
+    db = tmp_path / "legacy.db"
+    store = Store(db)
+    store.initialize()
+    fixture = sample()
+    assessment = synthetic_assessment(fixture)
+    record = {
+        "id": "legacy", "created_at": "2026-01-01T00:00:00Z", "status": "pending_review",
+        "submission": fixture, "missing_dimensions": [], "assessment": assessment,
+        "total_score": 50.0, "attempts": [{"provider": "primary", "outcome": "success"}],
+        "review": None,
+    }
+    store.save(record)
+    with TestClient(create_app(db)) as api:
+        url = "/api/v1/evaluations/legacy"
+        saved = api.get(url).json()
+        assert saved["mode"] is None
+        assert saved["attempts"][0]["model_id"] is None
+        assert api.post(f"{url}/review", json=decision()).json()["status"] == "approved"

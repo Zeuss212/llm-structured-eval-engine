@@ -185,6 +185,7 @@ def test_local_adapter_posts_chat_payload_and_reads_reply():
     result = run(evaluate(request_with_events(), primary=provider))
     assert result.total_score == 60.0
     assert captured[0]["model"] == "demo"
+    assert result.attempts[0].model_id == captured[0]["model"]
     assert captured[0]["stream"] is False
 
 
@@ -192,6 +193,7 @@ def test_local_adapter_classifies_authentication_failure():
     provider = LocalChatProvider("demo", transport=httpx.MockTransport(lambda _: httpx.Response(401)))
     with pytest.raises(EvaluationUnavailable) as caught:
         run(evaluate(request_with_events(), primary=provider))
+    assert caught.value.attempts[0].model_id == "demo"
     assert caught.value.attempts[0].outcome == "terminal_error"
 
 

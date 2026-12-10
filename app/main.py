@@ -34,6 +34,7 @@ class EvaluationRecord(BaseModel):
     missing_dimensions: list[str]
     assessment: ModelAssessment | None
     total_score: float | None
+    mode: Literal["mock", "local", "injected"] | None = None
     attempts: list[llm_client.Attempt]
     review: RecordedDecision | None
 
@@ -76,6 +77,7 @@ def create_app(db_path: Path | None = None, *, max_concurrent: int = 8) -> FastA
             missing_dimensions=missing,
             assessment=result.assessment if result else None,
             total_score=result.total_score if result else None,
+            mode=result.mode if result else None,
             attempts=result.attempts if result else [],
             review=None,
         )

@@ -4,7 +4,7 @@ A FastAPI service that turns a rubric and a stream of programming events into a 
 
 ## Why this exists
 
-A grader may return well-formed JSON and still cite an event from the wrong dimension. A timeout can leave a caller unable to tell whether a score exists. Two reviewers can reach different decisions at the same time. This example makes each failure visible at the API boundary and keeps the evidence used for a decision alongside its outcome.
+A grader may return well-formed JSON and still cite an event from the wrong dimension. A local model can time out midway through an evaluation. Two reviewers can reach different decisions at the same time. This example makes each failure visible at the API boundary and keeps the evidence used for a decision alongside its outcome.
 
 ## Architecture
 
@@ -61,7 +61,7 @@ curl --fail "http://127.0.0.1:8000/api/v1/evaluations/$id/review" \
 curl --fail "http://127.0.0.1:8000/api/v1/evaluations/$id"
 ```
 
-Interactive API documentation is served at `/docs`. The server uses `data/evaluations.sqlite3` by default. Set `EVAL_DB` to select another file. Each successful submission creates a distinct evaluation ID and returns its URL in the `Location` header.
+Interactive API documentation is served at `/docs`. The server uses `data/evaluations.sqlite3` by default. Set `EVAL_DB` to select another file. Each successful submission creates a distinct evaluation ID and returns its URL in the `Location` header. Save that URL to retrieve the record. If the HTTP reply is lost before the client receives the ID, the first submission may already be stored. Submitting the same payload again creates a separate evaluation.
 
 ### Docker
 
@@ -85,7 +85,7 @@ The container runs the same HTTP API as a non-root user. The named volume retain
 | A reviewer approves or rejects a pending score | The transaction records the reviewer, reason, timestamp and terminal state |
 | Two reviewers race or someone approves a record with missing evidence | HTTP 409 for the conflicting transition |
 
-A record with insufficient evidence can be rejected. To add observations, submit a new evaluation so the original record retains its input. Both terminal states preserve the model proposal for audit. SQLite serializes the state check and write in one transaction.
+A record with insufficient evidence can be rejected. To add observations, submit a new evaluation so the original record retains its input. Both terminal states preserve the model proposal for audit. Read `mode` and `attempts` on the saved record to see the evaluation mode, route, outcome and requested local model ID for each attempt. Older records return null for metadata they did not capture. A new record with insufficient evidence has null mode and empty attempts. Offline mock attempts have a null model ID. SQLite serializes the state check and write in one transaction.
 
 ## Optional local model
 
